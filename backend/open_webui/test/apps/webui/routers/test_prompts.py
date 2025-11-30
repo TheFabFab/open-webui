@@ -2,6 +2,13 @@ from test.util.abstract_integration_test import AbstractPostgresTest
 from test.util.mock_user import mock_webui_user
 
 
+def _data(resp):
+    j = resp.json()
+    if isinstance(j, dict):
+        return j.get("data", j)
+    return j
+
+
 class TestPrompts(AbstractPostgresTest):
     BASE_PATH = "/api/v1/prompts"
 
@@ -10,10 +17,10 @@ class TestPrompts(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/"))
         assert response.status_code == 200
-        assert len(response.json()) == 0
+        assert len(_data(response)) == 0
 
-        # Create a two new prompts
-        with mock_webui_user(id="2"):
+        # Create a two new prompts (admin or user with workspace.prompts permission required)
+        with mock_webui_user(id="2", role="admin"):
             response = self.fast_api_client.post(
                 self.create_url("/create"),
                 json={
@@ -23,7 +30,7 @@ class TestPrompts(AbstractPostgresTest):
                 },
             )
         assert response.status_code == 200
-        with mock_webui_user(id="3"):
+        with mock_webui_user(id="3", role="admin"):
             response = self.fast_api_client.post(
                 self.create_url("/create"),
                 json={
@@ -38,20 +45,20 @@ class TestPrompts(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/"))
         assert response.status_code == 200
-        assert len(response.json()) == 2
+        assert len(_data(response)) == 2
 
         # Get prompt by command
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/command/my-command"))
         assert response.status_code == 200
-        data = response.json()
+        data = _data(response)
         assert data["command"] == "/my-command"
         assert data["title"] == "Hello World"
         assert data["content"] == "description"
         assert data["user_id"] == "2"
 
         # Update prompt
-        with mock_webui_user(id="2"):
+        with mock_webui_user(id="3"):
             response = self.fast_api_client.post(
                 self.create_url("/command/my-command2/update"),
                 json={
@@ -61,7 +68,7 @@ class TestPrompts(AbstractPostgresTest):
                 },
             )
         assert response.status_code == 200
-        data = response.json()
+        data = _data(response)
         assert data["command"] == "/my-command2"
         assert data["title"] == "Hello World Updated"
         assert data["content"] == "description Updated"
@@ -71,7 +78,7 @@ class TestPrompts(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/command/my-command2"))
         assert response.status_code == 200
-        data = response.json()
+        data = _data(response)
         assert data["command"] == "/my-command2"
         assert data["title"] == "Hello World Updated"
         assert data["content"] == "description Updated"
@@ -88,4 +95,4 @@ class TestPrompts(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/"))
         assert response.status_code == 200
-        assert len(response.json()) == 1
+        assert len(_data(response)) == 1

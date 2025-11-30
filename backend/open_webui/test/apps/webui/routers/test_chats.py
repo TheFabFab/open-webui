@@ -4,6 +4,13 @@ from test.util.abstract_integration_test import AbstractPostgresTest
 from test.util.mock_user import mock_webui_user
 
 
+def _data(resp):
+    j = resp.json()
+    if isinstance(j, dict):
+        return j.get("data", j)
+    return j
+
+
 class TestChats(AbstractPostgresTest):
     BASE_PATH = "/api/v1/chats"
 
@@ -33,7 +40,7 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/"))
         assert response.status_code == 200
-        first_chat = response.json()[0]
+        first_chat = _data(response)[0]
         assert first_chat["id"] is not None
         assert first_chat["title"] == "New Chat"
         assert first_chat["created_at"] is not None
@@ -49,7 +56,7 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="3"):
             response = self.fast_api_client.get(self.create_url("/list/user/2"))
         assert response.status_code == 200
-        first_chat = response.json()[0]
+        first_chat = _data(response)[0]
         assert first_chat["id"] is not None
         assert first_chat["title"] == "New Chat"
         assert first_chat["created_at"] is not None
@@ -94,7 +101,7 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url("/all/archived"))
         assert response.status_code == 200
-        first_chat = response.json()[0]
+        first_chat = _data(response)[0]
         assert first_chat["id"] is not None
         assert first_chat["title"] == "New Chat"
         assert first_chat["created_at"] is not None
@@ -104,7 +111,7 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="4"):
             response = self.fast_api_client.get(self.create_url("/all/db"))
         assert response.status_code == 200
-        assert len(response.json()) == 1
+        assert len(_data(response)) == 1
 
     def test_get_archived_session_user_chat_list(self):
         self.test_get_user_archived_chats()
@@ -121,7 +128,7 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url(f"/share/{chat_id}"))
         assert response.status_code == 200
-        data = response.json()
+        data = _data(response)
         assert data["id"] == chat_id
         assert data["chat"] == {
             "name": "chat1",
@@ -138,7 +145,7 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.get(self.create_url(f"/{chat_id}"))
         assert response.status_code == 200
-        data = response.json()
+        data = _data(response)
         assert data["id"] == chat_id
         assert data["chat"] == {
             "name": "chat1",
@@ -183,15 +190,17 @@ class TestChats(AbstractPostgresTest):
         with mock_webui_user(id="2"):
             response = self.fast_api_client.delete(self.create_url(f"/{chat_id}"))
         assert response.status_code == 200
-        assert response.json() is True
+        assert _data(response) is True
 
     def test_clone_chat_by_id(self):
         chat_id = self.chats.get_chats()[0].id
         with mock_webui_user(id="2"):
-            response = self.fast_api_client.get(self.create_url(f"/{chat_id}/clone"))
+            response = self.fast_api_client.post(
+                self.create_url(f"/{chat_id}/clone"), json={}
+            )
 
         assert response.status_code == 200
-        data = response.json()
+        data = _data(response)
         assert data["id"] != chat_id
         assert data["chat"] == {
             "branchPointMessageId": "1",
@@ -209,7 +218,7 @@ class TestChats(AbstractPostgresTest):
     def test_archive_chat_by_id(self):
         chat_id = self.chats.get_chats()[0].id
         with mock_webui_user(id="2"):
-            response = self.fast_api_client.get(self.create_url(f"/{chat_id}/archive"))
+            response = self.fast_api_client.post(self.create_url(f"/{chat_id}/archive"))
         assert response.status_code == 200
 
         chat = self.chats.get_chat_by_id(chat_id)

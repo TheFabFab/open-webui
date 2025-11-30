@@ -5,7 +5,10 @@ from fastapi import FastAPI
 
 @contextmanager
 def mock_webui_user(**kwargs):
-    from open_webui.routers.webui import app
+    # `app` is defined in `open_webui.main` and not in `open_webui.routers.webui`.
+    # Import the `app` here so tests can override dependency functions on the
+    # FastAPI application instance.
+    from open_webui.main import app
 
     with mock_user(app, **kwargs):
         yield

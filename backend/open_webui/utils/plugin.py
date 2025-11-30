@@ -10,6 +10,7 @@ import logging
 from open_webui.env import SRC_LOG_LEVELS, PIP_OPTIONS, PIP_PACKAGE_INDEX_OPTIONS
 from open_webui.models.functions import Functions
 from open_webui.models.tools import Tools
+from sqlalchemy.exc import ProgrammingError
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MAIN"])
@@ -291,8 +292,18 @@ def install_tool_and_function_dependencies():
     and then installing them using pip. Duplicates or similar version specifications are
     handled by pip as much as possible.
     """
-    function_list = Functions.get_functions(active_only=True)
-    tool_list = Tools.get_tools()
+    try:
+        function_list = Functions.get_functions(active_only=True)
+    except ProgrammingError as e:
+        # The database schema might not have been initialized yet.
+        log.warning(f"Could not fetch functions, skipping plugin install: {e}")
+        function_list = []
+
+    try:
+        tool_list = Tools.get_tools()
+    except ProgrammingError as e:
+        log.warning(f"Could not fetch tools, skipping plugin install: {e}")
+        tool_list = []
 
     all_dependencies = ""
     try:

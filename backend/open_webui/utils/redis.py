@@ -12,6 +12,9 @@ log = logging.getLogger(__name__)
 
 _CONNECTION_CACHE = {}
 
+# Backwards-compatible alias expected by tests
+MAX_RETRY_COUNT = REDIS_SENTINEL_MAX_RETRY_COUNT
+
 
 class SentinelRedisProxy:
     def __init__(self, sentinel, service, *, async_mode: bool = True, **kw):
@@ -31,8 +34,35 @@ class SentinelRedisProxy:
             return orig_attr
 
         FACTORY_METHODS = {"pipeline", "pubsub", "monitor", "client", "transaction"}
+        # Factory methods are synchronous even in async mode, but we want retry
+        # semantics for failover. Return a wrapper that will retry the master
+        # lookup and call the factory method (not an async coroutine).
         if item in FACTORY_METHODS:
-            return orig_attr
+            def _factory_wrapped(*args, **kwargs):
+                for i in range(REDIS_SENTINEL_MAX_RETRY_COUNT):
+                    try:
+                        method = getattr(self._master(), item)
+                        return method(*args, **kwargs)
+                    except (
+                        redis.exceptions.ConnectionError,
+                        redis.exceptions.ReadOnlyError,
+                    ) as e:
+                        if i < REDIS_SENTINEL_MAX_RETRY_COUNT - 1:
+                            log.debug(
+                                "Redis sentinel fail-over (%s). Retry %s/%s",
+                                type(e).__name__,
+                                i + 1,
+                                REDIS_SENTINEL_MAX_RETRY_COUNT,
+                            )
+                            continue
+                        log.error(
+                            "Redis operation failed after %s retries: %s",
+                            REDIS_SENTINEL_MAX_RETRY_COUNT,
+                            e,
+                        )
+                        raise e from e
+
+            return _factory_wrapped
 
         if self._async_mode:
 

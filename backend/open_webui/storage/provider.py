@@ -63,7 +63,7 @@ class StorageProvider(ABC):
 class LocalStorageProvider(StorageProvider):
     @staticmethod
     def upload_file(
-        file: BinaryIO, filename: str, tags: Dict[str, str]
+        file: BinaryIO, filename: str, tags: Dict[str, str] = None
     ) -> Tuple[bytes, str]:
         contents = file.read()
         if not contents:
@@ -146,7 +146,7 @@ class S3StorageProvider(StorageProvider):
         return re.sub(r"[^a-zA-Z0-9 äöüÄÖÜß\+\-=\._:/@]", "", s)
 
     def upload_file(
-        self, file: BinaryIO, filename: str, tags: Dict[str, str]
+        self, file: BinaryIO, filename: str, tags: Dict[str, str] = None
     ) -> Tuple[bytes, str]:
         """Handles uploading of the file to S3 storage."""
         _, file_path = LocalStorageProvider.upload_file(file, filename, tags)
@@ -226,20 +226,33 @@ class S3StorageProvider(StorageProvider):
 class GCSStorageProvider(StorageProvider):
     def __init__(self):
         self.bucket_name = GCS_BUCKET_NAME
+        # Try to initialize Google Cloud Storage client. If running in a test environment
+        # where credentials may not be present yet (e.g. emulator setup), fall back to
+        # leaving the `gcs_client` and `bucket` as None and let tests or runtime set
+        # them explicitly as needed.
+        try:
+            if GOOGLE_APPLICATION_CREDENTIALS_JSON:
+                self.gcs_client = storage.Client.from_service_account_info(
+                    info=json.loads(GOOGLE_APPLICATION_CREDENTIALS_JSON)
+                )
+            else:
+                # if no credentials json is provided, credentials will be picked up from the environment
+                # if running on local environment, credentials would be user credentials
+                # if running on a Compute Engine instance, credentials would be from Google Metadata server
+                self.gcs_client = storage.Client()
 
-        if GOOGLE_APPLICATION_CREDENTIALS_JSON:
-            self.gcs_client = storage.Client.from_service_account_info(
-                info=json.loads(GOOGLE_APPLICATION_CREDENTIALS_JSON)
+            # If client initialization succeeded, ensure bucket is set
+            self.bucket = self.gcs_client.bucket(GCS_BUCKET_NAME) if self.gcs_client else None
+        except Exception as e:
+            log.warning(
+                f"Failed to initialize GCS client in GCSStorageProvider __init__: {e}. "
+                "This can be safely ignored in tests that set up an emulator or override the client."
             )
-        else:
-            # if no credentials json is provided, credentials will be picked up from the environment
-            # if running on local environment, credentials would be user credentials
-            # if running on a Compute Engine instance, credentials would be from Google Metadata server
-            self.gcs_client = storage.Client()
-        self.bucket = self.gcs_client.bucket(GCS_BUCKET_NAME)
+            self.gcs_client = None
+            self.bucket = None
 
     def upload_file(
-        self, file: BinaryIO, filename: str, tags: Dict[str, str]
+        self, file: BinaryIO, filename: str, tags: Dict[str, str] = None
     ) -> Tuple[bytes, str]:
         """Handles uploading of the file to GCS storage."""
         contents, file_path = LocalStorageProvider.upload_file(file, filename, tags)
@@ -295,6 +308,14 @@ class AzureStorageProvider(StorageProvider):
         self.container_name = AZURE_STORAGE_CONTAINER_NAME
         storage_key = AZURE_STORAGE_KEY
 
+        if not self.endpoint:
+            log.warning(
+                "AZURE_STORAGE_ENDPOINT is not set - Azure provider client will not be initialized."
+            )
+            self.blob_service_client = None
+            self.container_client = None
+            return
+
         if storage_key:
             # Configure using the Azure Storage Account Endpoint and Key
             self.blob_service_client = BlobServiceClient(
@@ -306,12 +327,16 @@ class AzureStorageProvider(StorageProvider):
             self.blob_service_client = BlobServiceClient(
                 account_url=self.endpoint, credential=DefaultAzureCredential()
             )
-        self.container_client = self.blob_service_client.get_container_client(
-            self.container_name
-        )
+        # Initialize container client only if the blob service client exists
+        if self.blob_service_client:
+            self.container_client = self.blob_service_client.get_container_client(
+                self.container_name
+            )
+        else:
+            self.container_client = None
 
     def upload_file(
-        self, file: BinaryIO, filename: str, tags: Dict[str, str]
+        self, file: BinaryIO, filename: str, tags: Dict[str, str] = None
     ) -> Tuple[bytes, str]:
         """Handles uploading of the file to Azure Blob Storage."""
         contents, file_path = LocalStorageProvider.upload_file(file, filename, tags)

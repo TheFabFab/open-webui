@@ -14,7 +14,10 @@ log = logging.getLogger(__name__)
 
 
 def get_fast_api_client():
-    from main import app
+    # Importing as `open_webui.main` ensures a consistent module path so that
+    # dependency overrides (set in test.util.mock_user) are applied to the same
+    # FastAPI app instance used by the TestClient.
+    from open_webui.main import app
 
     with TestClient(app) as c:
         return c
@@ -105,6 +108,23 @@ class AbstractPostgresTest(AbstractIntegrationTest):
 
             if db:
                 # import must be after setting env!
+                # Ensure alembic and peewee migrations run against the test DB
+                try:
+                    # Run alembic migrations explicitly to ensure SQLAlchemy tables are present
+                    from open_webui.config import run_migrations as _run_migrations
+
+                    _run_migrations()
+                except Exception:
+                    log.exception("Failed to run alembic migrations in test setup")
+
+                try:
+                    # Re-run peewee migrations explicitly to ensure function table exists
+                    from open_webui.internal.db import handle_peewee_migration as _handle_peewee_migration
+
+                    _handle_peewee_migration(database_url)
+                except Exception:
+                    log.exception("Failed to run peewee migrations in test setup")
+
                 cls.fast_api_client = get_fast_api_client()
                 db.close()
             else:
@@ -140,6 +160,7 @@ class AbstractPostgresTest(AbstractIntegrationTest):
 
     def teardown_method(self):
         from open_webui.internal.db import Session
+        from open_webui.internal.db import engine
 
         # rollback everything not yet committed
         Session.commit()
@@ -156,6 +177,12 @@ class AbstractPostgresTest(AbstractIntegrationTest):
             "tag",
             '"user"',
         ]
+        # Use CASCADE to truncate dependent tables referencing this table.
+        # Use TRUNCATE CASCADE for Postgres, fallback to DELETE for SQLite.
+        dialect = engine.dialect.name if hasattr(engine, "dialect") else "postgresql"
         for table in tables:
-            Session.execute(text(f"TRUNCATE TABLE {table}"))
+            if dialect == "sqlite":
+                Session.execute(text(f"DELETE FROM {table}"))
+            else:
+                Session.execute(text(f"TRUNCATE TABLE {table} CASCADE"))
         Session.commit()

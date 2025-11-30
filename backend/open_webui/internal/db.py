@@ -61,6 +61,28 @@ def handle_peewee_migration(DATABASE_URL):
         router = Router(db, logger=log, migrate_dir=migrate_dir)
         router.run()
         db.close()
+        # Debug: log some DB info after running migrations to help tests diagnose migration issues
+        try:
+            import psycopg2
+            import sqlalchemy
+            from sqlalchemy import create_engine, text
+
+            # Try to build an engine and list tables in the public schema
+            if DATABASE_URL.startswith("postgresql://"):
+                try:
+                    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+                    with engine.begin() as conn:
+                        tables = conn.execute(
+                            text(
+                                "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = 'public'"
+                            )
+                        ).fetchall()
+                        log.info(f"Peewee migration ran against DB: {DATABASE_URL}")
+                        log.info(f"Existing public tables after migration: {tables}")
+                except Exception as e:
+                    log.warning(f"Could not inspect SQLAlchemy engine tables: {e}")
+        except Exception:
+            pass
 
     except Exception as e:
         log.error(f"Failed to initialize the database connection: {e}")

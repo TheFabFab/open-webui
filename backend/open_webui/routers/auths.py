@@ -70,6 +70,8 @@ log.setLevel(SRC_LOG_LEVELS["MAIN"])
 
 
 class SessionUserResponse(Token, UserResponse):
+    # Session token might not be present if user is authenticated via non-token methods
+    token: Optional[str] = None
     expires_at: Optional[int] = None
     permissions: Optional[dict] = None
 
@@ -87,7 +89,7 @@ async def get_session_user(
 
     auth_header = request.headers.get("Authorization")
     auth_token = get_http_authorization_cred(auth_header)
-    token = auth_token.credentials
+    token = auth_token.credentials if auth_token is not None else None
     data = decode_token(token)
 
     expires_at = None
