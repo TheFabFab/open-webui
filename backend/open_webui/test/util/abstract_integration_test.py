@@ -29,17 +29,52 @@ class AbstractIntegrationTest:
     def create_url(self, path="", query_params=None):
         if self.BASE_PATH is None:
             raise Exception("BASE_PATH is not set")
-        parts = self.BASE_PATH.split("/")
+        # Ensure the returned URL starts with a leading slash.
+        # If `path` is empty, include a trailing slash so the app's router
+        # (which defines routes like '/api/v1/auths/') is matched instead of
+        # the SPA static files mount which can intercept requests without
+        # a trailing slash and return the index.html page.
+        parts = self.BASE_PATH.strip("/").split("/")
         parts = [part.strip() for part in parts if part.strip() != ""]
-        path_parts = path.split("/")
-        path_parts = [part.strip() for part in path_parts if part.strip() != ""]
+        path_parts = [p.strip() for p in (path or "").split("/") if p.strip() != ""]
         query_parts = ""
         if query_params:
             query_parts = "&".join(
                 [f"{key}={value}" for key, value in query_params.items()]
             )
             query_parts = f"?{query_parts}"
-        return "/".join(parts + path_parts) + query_parts
+        # Build candidates for the path both with and without a trailing slash.
+        base = "/" + "/".join(parts)
+        candidate_no_slash = base if not path_parts else base + "/" + "/".join(path_parts)
+        candidate_slash = candidate_no_slash + ("/" if not candidate_no_slash.endswith("/") else "")
+
+        # If the FastAPI app is importable, prefer the candidate that exactly
+        # matches a registered route. This avoids cases where SPA static files
+        # may intercept requests that don't match registered API routes.
+        try:
+            from open_webui.main import app as fastapi_app
+
+            def route_exists(path):
+                for r in fastapi_app.routes:
+                    # Some route objects have a `path` attribute: compare those.
+                    if getattr(r, "path", None) == path:
+                        return True
+                return False
+
+            # Choose the candidate that matches an app route. If both match,
+            # prefer no-slash variant. If none match, pick the no-slash candidate.
+            if route_exists(candidate_no_slash):
+                final_url = candidate_no_slash
+            elif route_exists(candidate_slash):
+                final_url = candidate_slash
+            else:
+                final_url = candidate_no_slash
+        except Exception:
+            # If app import fails for some reason (e.g. before app initialized),
+            # fall back to no-slash candidate for compatibility.
+            final_url = candidate_no_slash
+
+        return final_url + query_parts
 
     @classmethod
     def setup_class(cls):
